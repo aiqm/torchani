@@ -11,6 +11,14 @@ from setuptools import setup
 BUILD_TAG_FILE = "_extensions_build_tag.txt"
 
 
+def cuda_version() -> tuple[int, ...]:
+    import torch
+
+    if torch.version.cuda is None:
+        return ()
+    return tuple(int(p) for p in torch.version.cuda.split(".")[:2])
+
+
 # Must match torchani.paths.extensions_build_tag
 def extensions_build_tag() -> str:
     import torch
@@ -22,11 +30,8 @@ def extensions_build_tag() -> str:
 
 
 def maybe_download_cub(torch_include_dirs: Iterable[str]) -> str:
-    import torch
-
-    cuda_ver = float(torch.version.cuda) if torch.version.cuda is not None else 0
     # Cub is not required for cuda 12.8 or higher
-    if cuda_ver >= 12.8:
+    if cuda_version() >= (12, 8):
         return ""
     print("-" * 75)
     print("The CUB library is needed to build the cuAEV extension")
@@ -162,9 +167,10 @@ TORCHANI_FLAGS = {"ext", "ext-all-sms", "ext-debug", "ext-no-opt"}
 # Volta: 70 (1st gen TensorCore)
 # Turing: 75 (2nd gen TensorCore)
 # Ampere: 80, 86 (3d gen TensorCore)
-# Ada Lovelace, Hopper: 89 (4th gen TensorCore)
+# Ada Lovelace: 89 (4th gen TensorCore)
+# Hopper: 90 (4th gen TensorCore)
 # Blackwell: 100, 120 (5th gen TensorCore)
-SUPPORTED_SMS = {"60", "61", "70", "75", "80", "86", "89", "100", "120"}
+SUPPORTED_SMS = {"60", "61", "70", "75", "80", "86", "89", "90", "100", "120"}
 for sm in SUPPORTED_SMS:
     TORCHANI_FLAGS.add(f"ext-sm{sm}")
 
@@ -212,17 +218,21 @@ def setup_kwargs() -> dict[str, tp.Any]:
     def collect_all_sms() -> set[str]:
         print("-" * 75)
         print("Will add all SMs torch supports")
-        sms = {"60", "61", "70"}
-        cuda_ver = float(torch.version.cuda) if torch.version.cuda is not None else 0
-        if cuda_ver >= 10:
+        sms: set[str] = set()
+        cuda_ver = cuda_version()
+        # CUDA 13 can't compile for SMs below 75
+        if cuda_ver < (13,):
+            sms.update({"60", "61", "70"})
+        if cuda_ver >= (10,):
             sms.add("75")
-        if cuda_ver >= 11:
+        if cuda_ver >= (11,):
             sms.add("80")
-        if cuda_ver >= 11.1:
+        if cuda_ver >= (11, 1):
             sms.add("86")
-            sms.add("89")
-        if cuda_ver >= 12.8:
-            sms.add("100")
+        if cuda_ver >= (11, 8):
+            sms.update({"89", "90"})
+        if cuda_ver >= (12, 8):
+            sms.update({"100", "120"})
         return sms
 
     def collect_compatible_sms() -> set[str]:
