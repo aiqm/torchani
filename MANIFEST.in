@@ -1,0 +1,4 @@
+# Package data, listed so builds without git metadata (e.g. GitHub archives) still ship it
+recursive-include torchani/resources *
+recursive-include torchani/csrc *.cpp *.cu *.cuh *.h *.md *.txt
+include torchani/datasets/*.json torchani/datasets/*.csv torchani/datasets/*.jinja
