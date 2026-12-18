@@ -74,8 +74,8 @@ from torchani.arch import (
 )
 from torchani.neighbors import NeighborlistArg
 from torchani.annotations import Device, DType
-from torchani.nn import ChargeEmbedding
-from torchani.nn._internal import _ANINetworksDiscardFirstScalar
+from torchani.nn import ChargeEmbedding, ANINetworks
+from torchani.nn._internal import _ANINetworksDiscardFirstScalar, _ZeroANINetworks
 from torchani.paths import custom_models_dir
 
 __all__ = ["ANI1x", "ANI2x", "ANI1ccx", "ANI2xr", "ANI2dr", "ANImbis", "SnnANI2xr"]
@@ -213,21 +213,30 @@ def ANImbis(
     device: Device = None,
     dtype: DType = None,
     use_mbisq: bool = False,
+    output_dummy_energies: bool = False,
 ) -> ANIq:
     r"""
     Experimental ANI-2x model with MBIS charges
+
+    If ``output_dummy_energies=True`` the output energies are always zero.
+
+    This may be useful if you are only interested in evaluating atomic charges,
+    and don't want to pay the cost of calculating the energies
     """
-    if use_mbisq:
+    if use_mbisq and not output_dummy_energies:
         warnings.warn(
-            "ANImbis with use_mbisq=True is experimental,"
-            " and it still only supportsneutral molecules,"
+            "ANImbis with use_mbisq=True is meant for debugging."
+            " It still only supports neutral molecules,"
             " since the ANI-2x energy nn don't support a net charge"
         )
     asm = Assembler(cls=ANIq, periodic_table_index=periodic_table_index)
     asm.set_symbols(SYMBOLS_2X)
     asm.set_global_cutoff_fn("cosine")
     asm.set_aev_computer(radial="ani2x", angular="ani2x", strategy=strategy)
-    asm.set_atomic_networks(ctor="ani2x")
+    asm.set_atomic_networks(
+        cls=_ZeroANINetworks if output_dummy_energies else ANINetworks,
+        ctor="ani2x",
+    )
     asm.set_charge_networks(
         cls=_ANINetworksDiscardFirstScalar,
         ctor="ani2x",
@@ -238,9 +247,13 @@ def ANImbis(
         embedding=ChargeEmbedding() if use_mbisq else None,
     )
     asm.set_neighborlist(neighborlist)
-    # The self energies are overwritten by the state dict
-    asm.set_gsaes_as_self_energies("wb97x-631gd")
+    if output_dummy_energies:
+        asm.set_zeros_as_self_energies()
+    else:
+        # The self energies are overwritten by the state dict
+        asm.set_gsaes_as_self_energies("wb97x-631gd")
     model = tp.cast(ANIq, asm.assemble(8))
+    model._allows_net_charge = use_mbisq and output_dummy_energies
 
     ani2x_state_dict = _fetch_state_dict("ani2x_state_dict.pt")
     energy_nn_state_dict = {
@@ -256,7 +269,8 @@ def ANImbis(
     shifter_state_dict = {
         "self_energies": ani2x_state_dict["energy_shifter.self_energies"]
     }
-    model.energy_shifter.load_state_dict(shifter_state_dict)
+    if not output_dummy_energies:
+        model.energy_shifter.load_state_dict(shifter_state_dict)
 
     nnp = tp.cast(SeparateChargesNNPotential, model.nnp)
     nnp.aev_computer.load_state_dict(aev_state_dict)

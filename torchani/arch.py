@@ -108,6 +108,7 @@ class _ANI(torch.nn.Module):
     cutoff: float
     atomic_numbers: Tensor
     periodic_table_index: bool
+    _allows_net_charge: bool
 
     def __init__(
         self,
@@ -142,6 +143,7 @@ class _ANI(torch.nn.Module):
         # NOTE: Guaranteed since potentials[key] must hold a Potential
         self.cutoff = max(p.cutoff for p in self.potentials.values())  # type: ignore
         self.periodic_table_index = periodic_table_index
+        self._allows_net_charge = False
         self._has_extra_potentials = self._check_has_extra_potentials()
         self._dummy = Potential(self.symbols)  # Register class for jit
 
@@ -384,8 +386,8 @@ class _ANI(torch.nn.Module):
             state_dict[k] = state_dict.pop(oldk)
         super()._load_from_state_dict(state_dict, prefix, *args, **kwargs)
 
-    @staticmethod
     def _check_inputs(
+        self,
         elem_idxs: Tensor,
         coords: Tensor | None,
         charge: Tensor | None = None,
@@ -404,7 +406,11 @@ class _ANI(torch.nn.Module):
         # Compiled models don't check the charge or spin_mult values
         if torch.compiler.is_compiling():
             return
-        if charge is not None and bool((charge != 0).any()):
+        if (
+            not self._allows_net_charge
+            and charge is not None
+            and bool((charge != 0).any())
+        ):
             raise ValueError("Model only supports neutral molecules")
         if spin_mult is not None and bool((spin_mult != 1).any()):
             raise ValueError("Model only supports closed-shell molecules")
