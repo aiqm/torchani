@@ -18,6 +18,7 @@ from torchani.nn._core import (
     AtomicContainer,
     AtomicOneHot,
     AtomicEmbedding,
+    ChargeEmbedding,
     parse_activation,
     TightCELU,
 )
@@ -35,6 +36,7 @@ __all__ = [
     # Core
     "AtomicOneHot",
     "AtomicEmbedding",
+    "ChargeEmbedding",
     "AtomicContainer",
     "AtomicNetwork",
     "parse_activation",

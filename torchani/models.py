@@ -74,6 +74,7 @@ from torchani.arch import (
 )
 from torchani.neighbors import NeighborlistArg
 from torchani.annotations import Device, DType
+from torchani.nn import ChargeEmbedding
 from torchani.nn._internal import _ANINetworksDiscardFirstScalar
 from torchani.paths import custom_models_dir
 
@@ -211,10 +212,17 @@ def ANImbis(
     periodic_table_index: bool = True,
     device: Device = None,
     dtype: DType = None,
+    use_mbisq: bool = False,
 ) -> ANIq:
     r"""
     Experimental ANI-2x model with MBIS charges
     """
+    if use_mbisq:
+        warnings.warn(
+            "ANImbis with use_mbisq=True is experimental,"
+            " and it still only supportsneutral molecules,"
+            " since the ANI-2x energy nn don't support a net charge"
+        )
     asm = Assembler(cls=ANIq, periodic_table_index=periodic_table_index)
     asm.set_symbols(SYMBOLS_2X)
     asm.set_global_cutoff_fn("cosine")
@@ -227,6 +235,7 @@ def ANImbis(
         normalizer=ChargeNormalizer.from_electronegativity_and_hardness(
             asm.symbols, scale_weights_by_charges_squared=True
         ),
+        embedding=ChargeEmbedding() if use_mbisq else None,
     )
     asm.set_neighborlist(neighborlist)
     # The self energies are overwritten by the state dict
@@ -247,13 +256,30 @@ def ANImbis(
     shifter_state_dict = {
         "self_energies": ani2x_state_dict["energy_shifter.self_energies"]
     }
-    charge_nn_state_dict = _fetch_state_dict("charge_nn_state_dict.pt", private=False)
     model.energy_shifter.load_state_dict(shifter_state_dict)
 
     nnp = tp.cast(SeparateChargesNNPotential, model.nnp)
     nnp.aev_computer.load_state_dict(aev_state_dict)
     nnp.neural_networks.load_state_dict(energy_nn_state_dict)
-    nnp.charge_networks.load_state_dict(charge_nn_state_dict)
+    if use_mbisq:
+        assert nnp.charge_embedding is not None
+        qemb_state_dict = _fetch_state_dict("charge_nn_with_qemb_state_dict.pt")
+        for prefix, module in (
+            ("charge_networks.", nnp.charge_networks),
+            ("charge_embedding.", nnp.charge_embedding),
+        ):
+            module.load_state_dict(
+                {
+                    k.removeprefix(prefix): v
+                    for k, v in qemb_state_dict.items()
+                    if k.startswith(prefix)
+                }
+            )
+    else:
+        charge_nn_state_dict = _fetch_state_dict(
+            "charge_nn_state_dict.pt", private=False
+        )
+        nnp.charge_networks.load_state_dict(charge_nn_state_dict)
     model = model if model_index is None else model[model_index]
     model.requires_grad_(False)
     model.to(device=device, dtype=dtype)
