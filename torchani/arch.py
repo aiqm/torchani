@@ -63,6 +63,7 @@ from torchani.nn import (
     AtomicContainer,
     ANINetworks,
     Ensemble,
+    ChargeEmbedding,
     parse_activation,
 )
 from torchani.neighbors import (
@@ -107,6 +108,7 @@ class _ANI(torch.nn.Module):
     cutoff: float
     atomic_numbers: Tensor
     periodic_table_index: bool
+    _allows_net_charge: bool
 
     def __init__(
         self,
@@ -141,6 +143,7 @@ class _ANI(torch.nn.Module):
         # NOTE: Guaranteed since potentials[key] must hold a Potential
         self.cutoff = max(p.cutoff for p in self.potentials.values())  # type: ignore
         self.periodic_table_index = periodic_table_index
+        self._allows_net_charge = False
         self._has_extra_potentials = self._check_has_extra_potentials()
         self._dummy = Potential(self.symbols)  # Register class for jit
 
@@ -383,8 +386,8 @@ class _ANI(torch.nn.Module):
             state_dict[k] = state_dict.pop(oldk)
         super()._load_from_state_dict(state_dict, prefix, *args, **kwargs)
 
-    @staticmethod
     def _check_inputs(
+        self,
         elem_idxs: Tensor,
         coords: Tensor | None,
         charge: Tensor | None = None,
@@ -403,7 +406,11 @@ class _ANI(torch.nn.Module):
         # Compiled models don't check the charge or spin_mult values
         if torch.compiler.is_compiling():
             return
-        if charge is not None and bool((charge != 0).any()):
+        if (
+            not self._allows_net_charge
+            and charge is not None
+            and bool((charge != 0).any())
+        ):
             raise ValueError("Model only supports neutral molecules")
         if spin_mult is not None and bool((spin_mult != 1).any()):
             raise ValueError("Model only supports closed-shell molecules")
@@ -579,6 +586,7 @@ class ANIq(_ANI):
         periodic_table_index: bool = True,
         charge_networks: AtomicContainer | None = None,
         charge_normalizer: BaseChargeNormalizer | None = None,
+        charge_embedding: ChargeEmbedding | None = None,
     ):
         super().__init__(
             symbols=symbols,
@@ -591,12 +599,14 @@ class ANIq(_ANI):
         _nn = self.nnp.neural_networks
         _aev_computer = self.nnp.aev_computer
         if charge_networks is None:
+            if charge_embedding is not None:
+                raise ValueError("charge_embedding requires charge_networks")
             self.potentials["nnp"] = MergedChargesNNPotential(
                 _aev_computer, _nn, charge_normalizer
             )
         else:
             self.potentials["nnp"] = SeparateChargesNNPotential(
-                _aev_computer, _nn, charge_networks, charge_normalizer
+                _aev_computer, _nn, charge_networks, charge_normalizer, charge_embedding
             )
 
         # Push coulomb potential to the end if it is present, to ensure
@@ -879,6 +889,7 @@ class Assembler:
         self._self_energies: dict[str, float] = {}
         self._container: _AtomicContainerWrapper | None = None
         self._charge_container: _AtomicContainerWrapper | None = None
+        self._charge_embedding: ChargeEmbedding | None = None
         self._extra_containers: dict[str, _AtomicContainerWrapper] = {}
         self._extra_networks_out_activations: dict[str, torch.nn.Module] = {}
         self._shift_before_out_activation = True
@@ -969,7 +980,13 @@ class Assembler:
         ctor: str = "ani2x",
         kwargs: dict[str, tp.Any] = {},
         normalizer: BaseChargeNormalizer | None = None,
+        embedding: ChargeEmbedding | None = None,
     ) -> None:
+        r"""Set the networks that predict the atomic charges (ANIq only)
+
+        If ``embedding`` is passed, the embedding of the net charge of each molecule is
+        concatenated to the AEVs before the charge networks
+        """
         ctor = {
             "ani1x": "like_1x",
             "ani2x": "like_2x",
@@ -979,6 +996,7 @@ class Assembler:
         if not issubclass(self._cls, ANIq):
             raise ValueError("Model must be a subclass of ANIq to use charge networks")
         self._charge_normalizer = normalizer
+        self._charge_embedding = embedding
         self._charge_container = _AtomicContainerWrapper(cls, ctor, kwargs)
 
     def add_extra_networks(
@@ -1117,8 +1135,13 @@ class Assembler:
             neural_networks = Ensemble(containers)
 
         charge_networks: AtomicContainer | None = None
+        charge_embedding: ChargeEmbedding | None = None
         if self._charge_container is not None:
-            charge_networks = self._charge_container.make(self.symbols, aevcomp.out_dim)
+            charge_in_dim = aevcomp.out_dim
+            if self._charge_embedding is not None:
+                charge_embedding = deepcopy(self._charge_embedding)
+                charge_in_dim += charge_embedding.out_dim
+            charge_networks = self._charge_container.make(self.symbols, charge_in_dim)
 
         self_energies = self.self_energies
         shifter = SelfEnergy(
@@ -1147,6 +1170,8 @@ class Assembler:
 
         if charge_networks is not None:
             kwargs["charge_networks"] = charge_networks
+        if charge_embedding is not None:
+            kwargs["charge_embedding"] = charge_embedding
         if issubclass(self._cls, MultiHeadANI):
             # TODO: Allow setting values for the extra networks shifters
             zeros = [0.0] * len(self.symbols)
@@ -1410,7 +1435,10 @@ def _fetch_state_dict(
         return OrderedDict(dict_)
 
     repo_id = "roitberg-group"
-    if state_dict_file == "charge_nn_state_dict.pt":
+    if state_dict_file in (
+        "charge_nn_state_dict.pt",
+        "charge_nn_with_qemb_state_dict.pt",
+    ):
         model_name = "animbis"
     else:
         model_name = state_dict_file.replace("_state_dict.pt", "").replace(".pt", "")

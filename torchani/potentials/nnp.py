@@ -1,7 +1,7 @@
 import torch
 from torch import Tensor
 
-from torchani.nn import AtomicContainer
+from torchani.nn import AtomicContainer, ChargeEmbedding
 from torchani.aev import AEVComputer
 from torchani.electro import ChargeNormalizer, BaseChargeNormalizer
 from torchani.neighbors import Neighbors
@@ -79,18 +79,28 @@ class MergedChargesNNPotential(NNPotential):
 
 
 class SeparateChargesNNPotential(NNPotential):
+    r"""Potential that predicts atomic charges with separate charge networks
+
+    The charge networks share the AEVs with the energy networks. If a
+    ``charge_embedding`` is passed, the embedding of the net charge of each molecule is
+    concatenated to the AEVs before the charge networks, so the input dimension of the
+    charge networks must be ``aev_computer.out_dim + charge_embedding.out_dim``.
+    """
+
     def __init__(
         self,
         aev_computer: AEVComputer,
         neural_networks: AtomicContainer,
         charge_networks: AtomicContainer,
         charge_normalizer: BaseChargeNormalizer | None = None,
+        charge_embedding: ChargeEmbedding | None = None,
     ):
         super().__init__(aev_computer, neural_networks)
         if charge_normalizer is None:
             charge_normalizer = ChargeNormalizer(self.symbols)
         self.charge_networks = charge_networks
         self.charge_normalizer = charge_normalizer
+        self.charge_embedding = charge_embedding
 
     def compute_from_neighbors(
         self,
@@ -106,7 +116,15 @@ class SeparateChargesNNPotential(NNPotential):
         assert features is None
         aevs = self.aev_computer.compute_from_neighbors(elem_idxs, neighbors)
         energies = self.neural_networks(elem_idxs, aevs, atomic, ensemble_values)
-        qs = self.charge_networks(elem_idxs, aevs, atomic=True)
+        charge_features = aevs
+        if self.charge_embedding is not None:
+            if charge is None:
+                charge = aevs.new_zeros(elem_idxs.shape[0])
+            atoms_num = (elem_idxs != -1).sum(dim=-1).to(aevs.dtype)
+            charge_emb = self.charge_embedding(charge.to(aevs.dtype), atoms_num)
+            charge_emb = charge_emb.unsqueeze(1).expand(-1, aevs.shape[1], -1)
+            charge_features = torch.cat((aevs, charge_emb), dim=-1)
+        qs = self.charge_networks(elem_idxs, charge_features, atomic=True)
         return {
             "energies": energies,
             "atomic_charges": self.charge_normalizer(elem_idxs, qs, charge),

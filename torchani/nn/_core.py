@@ -67,6 +67,27 @@ class AtomicEmbedding(_Embedding):
         return self.embed(_elem_idxs)
 
 
+class ChargeEmbedding(torch.nn.Module):
+    r"""Embed the net charge of each molecule into a continuous vector space
+
+    The input features are the net charge, Q, and the net charge per atom, Q / N. The
+    output, of shape ``(molecules, out_dim)``, can be concatenated to the AEV of each
+    atom of the corresponding molecule.
+    """
+
+    def __init__(self, hidden_dim: int = 32, out_dim: int = 16) -> None:
+        super().__init__()
+        self.net = torch.nn.Sequential(
+            torch.nn.Linear(2, hidden_dim),
+            torch.nn.GELU(),
+            torch.nn.Linear(hidden_dim, out_dim),
+        )
+        self.out_dim = out_dim
+
+    def forward(self, charge: Tensor, atoms_num: Tensor) -> Tensor:
+        return self.net(torch.stack((charge, charge / atoms_num), dim=-1))
+
+
 class AtomicContainer(torch.nn.Module):
     r"""Base class for ANI modules that contain Atomic Neural Networks"""
 
