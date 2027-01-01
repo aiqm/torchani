@@ -7,11 +7,18 @@ from torch import Tensor
 from torchani.potentials.core import BasePairPotential
 from torchani.neighbors import Neighbors
 from torchani.cutoffs import CutoffArg
+from torchani.units import ANGSTROM_TO_BOHR
 
 
 class Damp(torch.nn.Module):
     def forward(self, x: Tensor) -> Tensor:
         return torch.ones_like(x)
+
+    # Used by Multipole, subclasses that override forward must override this too
+    def derivatives(self, x: Tensor) -> list[Tensor]:
+        r"""Return the 1st to 4th derivatives of the damping function"""
+        zeros = torch.zeros_like(x)
+        return [zeros, zeros, zeros, zeros]
 
 
 class ErfDamp(Damp):
@@ -19,8 +26,21 @@ class ErfDamp(Damp):
         super().__init__()
         self._alpha = alpha
 
+    @property
+    def alpha(self) -> float:
+        return self._alpha
+
     def forward(self, x: Tensor) -> Tensor:
         return torch.erf(self._alpha * x)
+
+    def derivatives(self, x: Tensor) -> list[Tensor]:
+        a2 = self._alpha**2
+        x2 = x**2
+        d1 = 2 * self._alpha / math.sqrt(math.pi) * torch.exp(-a2 * x2)
+        d2 = -2 * a2 * x * d1
+        d3 = (4 * a2**2 * x2 - 2 * a2) * d1
+        d4 = (12 * a2**2 - 8 * a2**3 * x2) * x * d1
+        return [d1, d2, d3, d4]
 
 
 class TanhDamp(Damp):
@@ -31,17 +51,30 @@ class TanhDamp(Damp):
     def forward(self, x: Tensor) -> Tensor:
         return torch.tanh(self._alpha * x)
 
+    def derivatives(self, x: Tensor) -> list[Tensor]:
+        t = torch.tanh(self._alpha * x)
+        d1 = self._alpha * (1 - t**2)
+        d2 = -2 * self._alpha * t * d1
+        d3 = self._alpha**2 * (6 * t**2 - 2) * d1
+        d4 = self._alpha**3 * (16 * t - 24 * t**3) * d1
+        return [d1, d2, d3, d4]
+
 
 def parse_damp(name: str | Damp) -> Damp:
     r"""Parse a damping function, which takes distances in Bohr
 
     The ``alpha`` of the builtin ``erf`` and ``tanh`` damping functions is in
     units of 1/Bohr.
+
+    ``erf-les`` is the kernel of Latent Ewald Summation (LES), the interaction between
+    gaussian charges with ``sigma = 1`` Angstrom: ``alpha = 1 / (sqrt(2) * sigma)``.
     """
     if not name:
         return Damp()
     elif name == "erf":
         return ErfDamp(0.5)
+    elif name == "erf-les":
+        return ErfDamp(1 / (math.sqrt(2) * ANGSTROM_TO_BOHR))
     elif name == "tanh":
         return TanhDamp(0.5)
     elif not isinstance(name, Damp):

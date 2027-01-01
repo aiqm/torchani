@@ -42,6 +42,13 @@ class TestCoulomb(ANITestCase):
         expect = torch.tensor([-0.25 / self.dist * damp], device=self.device)
         self.assertEqual(energies, expect)
 
+    def testErfLesDamp(self):
+        pot = self._setup(Coulomb(SYMBOLS, damp_fn="erf-les"))
+        energies = pot(self.atomic_nums, self.coords, features=self.qs)
+        damp = math.erf(2.0 / math.sqrt(2))
+        expect = torch.tensor([-0.25 / self.dist * damp], device=self.device)
+        self.assertEqual(energies, expect)
+
     def testTanhDamp(self):
         pot = self._setup(Coulomb(SYMBOLS, damp_fn="tanh"))
         energies = pot(self.atomic_nums, self.coords, features=self.qs)
@@ -100,12 +107,12 @@ class TestANIqCoulomb(ANITestCase):
         self.assertEqual(model.potentials["coulomb"].cutoff, math.inf)
 
     def testCoulombIsLast(self):
-        for coulomb in ("full", "erf", "tanh"):
+        for coulomb in ("full", "erf", "erf-les", "tanh"):
             model = self._model(coulomb)
             self.assertEqual(list(model.potentials.keys())[-1], "coulomb")
 
     def testEnergiesIncludeCoulomb(self):
-        for coulomb in ("full", "erf", "tanh"):
+        for coulomb in ("full", "erf", "erf-les", "tanh"):
             model = self._model(coulomb)
             pot = self._setup(model.potentials["coulomb"])
             species_coords = (self.molecs.atomic_nums, self.molecs.coords)

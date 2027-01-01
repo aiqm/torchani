@@ -36,7 +36,7 @@ from torchani.neighbors import (
     Triples,
 )
 from torchani.aev import ANIRadial, ANIAngular, AEVComputer
-from torchani.potentials import Coulomb
+from torchani.potentials import Coulomb, Multipole
 from torchani.csrc import CUAEV_IS_INSTALLED, CLIST_IS_INSTALLED
 
 SYMBOLS = ("H", "C", "N", "O")
@@ -210,7 +210,7 @@ class TestCompile(ANITestCasePT2):
     def testCoulomb(self) -> None:
         molec = make_molec(10, seed=1234, device=self.device)
         qs = torch.rand(molec.atomic_nums.shape, device=self.device) - 0.5
-        for damp_fn in ("", "erf", "tanh"):
+        for damp_fn in ("", "erf", "erf-les", "tanh"):
             with self.subTest(damp_fn=damp_fn):
                 torch.compiler.reset()
                 pot = Coulomb(SYMBOLS, damp_fn=damp_fn).to(self.device)
@@ -218,10 +218,20 @@ class TestCompile(ANITestCasePT2):
                     pot, molec.atomic_nums, molec.coords, None, None, qs
                 )
 
+    def testMultipole(self) -> None:
+        molec = make_molec(10, seed=1234, device=self.device)
+        features = torch.rand((1, 10, 10), device=self.device) - 0.5
+        pot = Multipole(
+            SYMBOLS, max_order=2, damp_fn="erf-les", remove_self_interaction=False
+        ).to(self.device)
+        self._assert_compiled_matches(
+            pot, molec.atomic_nums, molec.coords, None, None, features
+        )
+
     def testModelChargesCoulomb(self) -> None:
         molecs = make_molecs(2, 6, seed=1234, device=self.device)
         molecs.atomic_nums[1, -2:] = -1
-        for coulomb in ("full", "erf", "tanh"):
+        for coulomb in ("full", "erf", "erf-les", "tanh"):
             with self.subTest(coulomb=coulomb):
                 torch.compiler.reset()
                 model = simple_aniq(

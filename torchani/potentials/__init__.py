@@ -34,6 +34,7 @@ from torchani.potentials.dftd3 import TwoBodyDispersionD3
 from torchani.potentials.lj import DispersionLJ, RepulsionLJ, LennardJones
 from torchani.potentials.zbl import RepulsionZBL
 from torchani.potentials.coulomb import Coulomb, FixedCoulomb, FixedMNOK
+from torchani.potentials.multipole import Multipole
 
 
 __all__ = [
@@ -54,4 +55,5 @@ __all__ = [
     "FixedCoulomb",
     "Coulomb",
     "FixedMNOK",
+    "Multipole",
 ]
