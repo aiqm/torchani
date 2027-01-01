@@ -1314,7 +1314,7 @@ def simple_aniq(
     periodic_table_index: bool = True,
     neighborlist: NeighborlistArg = "all_pairs",
     normalize: bool = True,
-    coulomb: tp.Literal["full", "erf", "tanh"] | None = None,
+    coulomb: tp.Literal["full", "erf", "erf-les", "tanh"] | None = None,
     coulomb_cutoff: float | None = None,
     repulsion_cutoff: bool | float = True,
     dispersion_cutoff: float | tp.Literal[False] = 8.0,
@@ -1412,7 +1412,7 @@ def simple_aniq(
         if coulomb_cutoff is not None and coulomb_cutoff != math.inf:
             raise ValueError("coulomb='full' only supports an infinite coulomb_cutoff")
         asm.add_potential(Coulomb, name="coulomb")
-    elif coulomb in ("erf", "tanh"):
+    elif coulomb in ("erf", "erf-les", "tanh"):
         coulomb_cutoff = 12.0 if coulomb_cutoff is None else coulomb_cutoff
         asm.add_potential(
             Coulomb, name="coulomb", cutoff=coulomb_cutoff, kwargs={"damp_fn": coulomb}

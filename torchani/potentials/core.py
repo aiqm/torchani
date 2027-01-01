@@ -185,6 +185,29 @@ class BasePairPotential(Potential):
             pair_energies = torch.where(ghost_mask, pair_energies * 0.5, pair_energies)
         return pair_energies
 
+    # Sum pair energies into energies per molecule, or per atom if atomic=True
+    def _sum_pair_energies(
+        self,
+        elem_idxs: Tensor,
+        neighbors: Neighbors,
+        pair_energies: Tensor,
+        atomic: bool = False,
+    ) -> Tensor:
+        molecs_num, atoms_num = elem_idxs.shape
+        if atomic:
+            energies = neighbors.distances.new_zeros(molecs_num * atoms_num)
+            energies.scatter_add_(0, neighbors.indices[0], pair_energies / 2)
+            energies.scatter_add_(0, neighbors.indices[1], pair_energies / 2)
+            energies = energies.view(molecs_num, atoms_num)
+        else:
+            energies = neighbors.distances.new_zeros(molecs_num)
+            molecs_idxs = torch.div(
+                neighbors.indices[0], elem_idxs.shape[1], rounding_mode="floor"
+            )
+            # scatter_add_ since inductor-cpu fails with index_add_ to 1-elem tensors
+            energies.scatter_add_(0, molecs_idxs, pair_energies)
+        return energies
+
     # Compute_form_neighbors should not be modified by subclasses of BasePairPotential
     def compute_from_neighbors(
         self,
@@ -203,19 +226,7 @@ class BasePairPotential(Potential):
         pair_energies = self._pair_energies_wrapper(
             elem_idxs, neighbors, features, ghost_flags
         )
-        molecs_num, atoms_num = elem_idxs.shape
-        if atomic:
-            energies = neighbors.distances.new_zeros(molecs_num * atoms_num)
-            energies.scatter_add_(0, neighbors.indices[0], pair_energies / 2)
-            energies.scatter_add_(0, neighbors.indices[1], pair_energies / 2)
-            energies = energies.view(molecs_num, atoms_num)
-        else:
-            energies = neighbors.distances.new_zeros(molecs_num)
-            molecs_idxs = torch.div(
-                neighbors.indices[0], elem_idxs.shape[1], rounding_mode="floor"
-            )
-            # scatter_add_ since inductor-cpu fails with index_add_ to 1-elem tensors
-            energies.scatter_add_(0, molecs_idxs, pair_energies)
+        energies = self._sum_pair_energies(elem_idxs, neighbors, pair_energies, atomic)
         return {"energies": energies}
 
     @staticmethod
